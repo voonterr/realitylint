@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1
+
+- Fix baseline filtering to preserve occurrence counts and report new duplicate findings. Legacy version 1 baselines suppress one occurrence per fingerprint; review remaining findings and regenerate the baseline when needed.
+- Unify GitHub Action annotations, exit status, and job summary so they use the same filtered findings and scan only once.
+- Respect optional Docker Compose env files (RL013).
+- Distinguish Go run targets from application arguments (RL015).
+- Recognize automatically discovered Cargo binaries and parse quoted/combined Cargo feature lists (RL017, RL018).
+- Add 14 regression and compatibility tests for these cases.
+
 ## 0.5.0
 
 - Add project-wide multi-document scanning with `--all-docs` and custom documentation globs.
@@ -46,3 +55,4 @@
 - Replaced regex-based pyproject metadata extraction with TOML parsing.
 - Added malformed metadata diagnostics (`RL010`).
 - Expanded regression/security test suite and packaging verification.
+

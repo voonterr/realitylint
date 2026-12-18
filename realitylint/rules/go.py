@@ -9,6 +9,11 @@ from .common import display_path, extract_commands, resolve_inside
 
 GO_CLAIM_RE = re.compile(r"\bGo\s+(?:version\s+)?v?(\d+\.\d+(?:\.\d+)?)\+?", re.I)
 GO_DIRECTIVE_RE = re.compile(r"(?m)^go\s+(\d+\.\d+(?:\.\d+)?)\s*$")
+GO_RUN_VALUE_FLAGS = {
+    "-asmflags", "-buildmode", "-compiler", "-covermode", "-coverpkg", "-exec",
+    "-gccgoflags", "-gcflags", "-installsuffix", "-ldflags", "-mod", "-modfile",
+    "-overlay", "-p", "-pgo", "-pkgdir", "-tags", "-toolexec",
+}
 
 
 def _tokens(command: str) -> list[str]:
@@ -16,6 +21,24 @@ def _tokens(command: str) -> list[str]:
         return shlex.split(command, posix=True)
     except ValueError:
         return command.split()
+
+
+def _go_run_targets(tokens: list[str]) -> list[str]:
+    """Return the package argument or consecutive Go source files, not program args."""
+    i = 0
+    while i < len(tokens) and tokens[i].startswith("-"):
+        if tokens[i] == "--":
+            i += 1
+            break
+        i += 2 if tokens[i] in GO_RUN_VALUE_FLAGS else 1
+    if i >= len(tokens):
+        return []
+    if not tokens[i].endswith(".go"):
+        return [tokens[i]]
+    start = i
+    while i < len(tokens) and tokens[i].endswith(".go") and not tokens[i].startswith("-"):
+        i += 1
+    return tokens[start:i]
 
 
 def _go_mod_version(root: Path, base: Path) -> str | None:
@@ -54,9 +77,7 @@ def scan_go_drift(root: Path, doc_path: Path) -> list[Finding]:
             idx = next(i for i, token in enumerate(tokens) if token == "go" and i + 1 < len(tokens) and tokens[i + 1] == "run")
         except StopIteration:
             continue
-        for token in tokens[idx + 2:]:
-            if token.startswith("-"):
-                continue
+        for token in _go_run_targets(tokens[idx + 2:]):
             if token.endswith(".go") or token in {".", ".."} or token.startswith(("./", "../")):
                 target = resolve_inside(root, command.base, token)
                 if target is None:
@@ -88,3 +109,4 @@ def scan_go_drift(root: Path, doc_path: Path) -> list[Finding]:
             ))
             break
     return findings
+

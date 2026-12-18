@@ -154,7 +154,8 @@ def _env_files(service: object) -> list[str]:
             if isinstance(item, str):
                 result.append(item)
             elif isinstance(item, dict) and isinstance(item.get("path"), str):
-                result.append(item["path"])
+                if item.get("required", True) is not False:
+                    result.append(item["path"])
         return result
     return []
 
@@ -300,3 +301,4 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
                         suggestion="Add the env file or correct the env_file path in Compose.",
                     ))
     return findings
+

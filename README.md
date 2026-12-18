@@ -180,7 +180,7 @@ Create a baseline from current findings:
 realitylint . --all-docs --write-baseline
 ```
 
-The generated `.realitylint-baseline.json` is automatically used on later scans. Existing findings are suppressed; new documentation drift still fails CI.
+The generated `.realitylint-baseline.json` is automatically used on later scans. Existing findings are suppressed up to their recorded occurrence count; new documentation drift still fails CI. Baselines generated before v0.5.1 contain only unique fingerprints and suppress one occurrence per fingerprint. Review any newly reported findings before regenerating your baseline.
 
 Disable automatic baseline use when needed:
 
@@ -288,3 +288,4 @@ If RealityLint catches real documentation drift in your project, ⭐ starring th
 ## License
 
 MIT License. Copyright © 2026 voonterr. See [LICENSE](LICENSE).
+

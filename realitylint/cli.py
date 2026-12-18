@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import Counter
 import hashlib
 import html
 import json
@@ -156,9 +157,9 @@ def _fingerprint(finding: Finding) -> str:
 
 def _write_baseline(path: Path, findings: list[Finding]) -> None:
     payload = {
-        "version": 1,
+        "version": 2,
         "generated_by": f"RealityLint {__version__}",
-        "fingerprints": sorted({_fingerprint(finding) for finding in findings}),
+        "fingerprints": sorted(_fingerprint(finding) for finding in findings),
     }
     path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -171,8 +172,17 @@ def _apply_baseline(path: Path, findings: list[Finding]) -> list[Finding]:
     fingerprints = data.get("fingerprints") if isinstance(data, dict) else None
     if not isinstance(fingerprints, list):
         return findings
-    known = {str(value) for value in fingerprints}
-    return [finding for finding in findings if _fingerprint(finding) not in known]
+    # Consume one recorded occurrence at a time. Version 1 baselines contain
+    # only unique fingerprints, so they conservatively suppress one match.
+    known = Counter(value for value in fingerprints if isinstance(value, str))
+    remaining: list[Finding] = []
+    for finding in findings:
+        fingerprint = _fingerprint(finding)
+        if known[fingerprint]:
+            known[fingerprint] -= 1
+        else:
+            remaining.append(finding)
+    return remaining
 
 
 def _split_patterns(values: list[str] | None) -> list[str]:
@@ -220,7 +230,7 @@ def _init_project(root: Path) -> int:
     return 0
 
 
-def main(argv: list[str] | None = None) -> int:
+def main(argv: list[str] | None = None, *, github_summary_path: Path | None = None) -> int:
     _configure_utf8_stdio()
     raw = list(sys.argv[1:] if argv is None else argv)
     if raw and raw[0] == "rules":
@@ -277,6 +287,13 @@ def main(argv: list[str] | None = None) -> int:
     if baseline_path is not None:
         findings = _apply_baseline(baseline_path, findings)
 
+    if github_summary_path is not None:
+        try:
+            with github_summary_path.open("a", encoding="utf-8") as fh:
+                fh.write(render_markdown(findings) + "\n")
+        except OSError as exc:
+            print(f"RealityLint: could not write GITHUB_STEP_SUMMARY: {exc}", file=sys.stderr)
+
     if args.github_annotations:
         for line in github_annotations(findings):
             print(line)
@@ -301,3 +318,4 @@ def main(argv: list[str] | None = None) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
