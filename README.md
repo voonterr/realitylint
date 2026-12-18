@@ -53,6 +53,26 @@ For a broader project scan:
 realitylint . --all-docs
 ```
 
+## v0.6: Context-aware documentation
+
+A single README can describe several subprojects and Compose configurations without pretending that every snippet runs at the repository root.
+
+````markdown
+<!-- realitylint-context {"cwd":"apps/web","compose_files":["compose.dev.yml"],"rules":["RL011","RL012","RL019"]} -->
+```bash
+docker compose up web
+```
+````
+
+Place the directive on its own line immediately before a shell code fence (blank lines are allowed). Its scope ends with that fence.
+
+- `cwd`: an existing repository-relative directory; default is the repository root.
+- `compose_files`: ordered literal paths relative to that directory. Explicit command-line `-f` / `--file` options take precedence.
+- `rules`: optional nonempty allowlist of rule IDs for findings associated with that snippet. It does not disable rules elsewhere.
+- Invalid directives report `RL023`.
+
+No manifest is executed. Compose checks merge only supported static service facts; custom YAML merge tags and runtime interpolation are not evaluated. Cargo checks support a single explicitly selected workspace package or manifest, not full Cargo resolution. See [release notes](RELEASE_NOTES_v0.6.0.md).
+
 ## v0.5: Project Truth
 
 RealityLint v0.5 expands from a README checker into a project-wide documentation drift engine.
@@ -101,6 +121,7 @@ See [RELEASE_NOTES_v0.5.0.md](RELEASE_NOTES_v0.5.0.md) for the release overview.
 | `RL020` | Nearby documented localhost ports match Compose-published host ports |
 | `RL021` | Human-readable Go version claims stay aligned with `go.mod` |
 | `RL022` | Human-readable Rust version claims stay aligned with Cargo `rust-version` |
+| `RL023` | Snippet context is valid, safe and attached to a shell code fence |
 
 List rules from the installed CLI:
 

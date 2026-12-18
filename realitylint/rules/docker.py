@@ -27,17 +27,19 @@ def _tokens(command: str) -> list[str]:
         return command.split()
 
 
-def _compose_invocation(root: Path, command: Command) -> tuple[Path | None, str | None, list[str], list[str]]:
+def _compose_invocation(root: Path, command: Command) -> tuple[list[Path], str | None, list[str], list[str], str | None, Path | None]:
     tokens = _tokens(command.text)
     try:
         docker_index = next(i for i, token in enumerate(tokens) if token.lower() == "docker")
     except StopIteration:
-        return None, None, [], []
+        return [], None, [], [], None, None
     if docker_index + 1 >= len(tokens) or tokens[docker_index + 1].lower() != "compose":
-        return None, None, [], []
+        return [], None, [], [], None, None
 
     base = command.base
-    compose_file: Path | None = None
+    explicit: list[Path] = []
+    error: str | None = None
+    project_directory: Path | None = None
     subcommand: str | None = None
     tail: list[str] = []
     profiles: list[str] = []
@@ -45,13 +47,14 @@ def _compose_invocation(root: Path, command: Command) -> tuple[Path | None, str 
     while i < len(tokens):
         token = tokens[i]
         lower = token.lower()
-        if lower in ("-f", "--file") and i + 1 < len(tokens):
-            compose_file = resolve_inside(root, base, tokens[i + 1])
-            i += 2
-            continue
-        if lower.startswith("--file="):
-            compose_file = resolve_inside(root, base, token.split("=", 1)[1])
-            i += 1
+        if lower in ("-f", "--file") or lower.startswith("--file="):
+            value = token.split("=", 1)[1] if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            path = resolve_inside(root, base, value)
+            if path is None:
+                error = "explicit Compose file path is not a literal repository path"
+            else:
+                explicit.append(path)
+            i += 1 if "=" in token else 2
             continue
         if lower == "--profile" and i + 1 < len(tokens):
             profiles.append(tokens[i + 1])
@@ -61,17 +64,14 @@ def _compose_invocation(root: Path, command: Command) -> tuple[Path | None, str 
             profiles.append(token.split("=", 1)[1])
             i += 1
             continue
-        if lower == "--project-directory" and i + 1 < len(tokens):
-            resolved = resolve_inside(root, base, tokens[i + 1])
-            if resolved is not None:
-                base = resolved
-            i += 2
-            continue
-        if lower.startswith("--project-directory="):
-            resolved = resolve_inside(root, base, token.split("=", 1)[1])
-            if resolved is not None:
-                base = resolved
-            i += 1
+        if lower == "--project-directory" or lower.startswith("--project-directory="):
+            value = token.split("=", 1)[1] if "=" in token else (tokens[i + 1] if i + 1 < len(tokens) else "")
+            resolved = resolve_inside(root, base, value)
+            if resolved is None:
+                error = "project directory is not a literal repository path"
+            else:
+                project_directory = resolved
+            i += 1 if "=" in token else 2
             continue
         if not token.startswith("-"):
             subcommand = lower
@@ -79,16 +79,24 @@ def _compose_invocation(root: Path, command: Command) -> tuple[Path | None, str 
             break
         i += 2 if lower in OPTIONS_WITH_VALUE and i + 1 < len(tokens) else 1
 
-    if compose_file is None:
+    files = explicit or list(command.context.compose_files if command.context else ())
+    if not files and not error:
+        search_base = project_directory or base
         for name in COMPOSE_NAMES:
-            candidate = base / name
+            candidate = search_base / name
             try:
                 if candidate.is_file():
-                    compose_file = candidate
+                    files.append(candidate)
+                    prefix = "compose" if name.startswith("compose.") else "docker-compose"
+                    for extension in ("yaml", "yml"):
+                        override = search_base / f"{prefix}.override.{extension}"
+                        if override.is_file():
+                            files.append(override)
+                            break
                     break
             except OSError:
                 continue
-    return compose_file, subcommand, tail, profiles
+    return files, subcommand, tail, profiles, error, project_directory
 
 
 def _service_args(subcommand: str | None, tail: list[str]) -> list[str]:
@@ -140,6 +148,29 @@ def _load_compose(root: Path, path: Path) -> tuple[dict | None, str | None]:
     if not isinstance(data, dict):
         return None, "top-level Compose document is not a mapping"
     return data, None
+
+
+def _merge_services(base: dict, overlay: dict) -> dict:
+    """Merge fields used by the static checker; never expand arbitrary YAML graphs."""
+    result = dict(base)
+    for service_name, service in overlay.items():
+        previous = result.get(service_name)
+        if not isinstance(previous, dict) or not isinstance(service, dict):
+            result[service_name] = service
+            continue
+        merged = dict(previous)
+        for key, value in service.items():
+            prior = merged.get(key)
+            if key in {"ports", "profiles", "env_file"}:
+                if key == "env_file":
+                    prior = [prior] if isinstance(prior, str) else prior
+                    value = [value] if isinstance(value, str) else value
+                if isinstance(prior, list) and isinstance(value, list):
+                    merged[key] = prior + value
+                    continue
+            merged[key] = value
+        result[service_name] = merged
+    return result
 
 
 def _env_files(service: object) -> list[str]:
@@ -230,30 +261,43 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
     checked_env_files: set[tuple[str, str]] = set()
 
     for command in commands:
-        compose_file, subcommand, tail, requested_profiles = _compose_invocation(root, command)
-        if compose_file is None:
-            findings.append(Finding(
-                "RL011", "error", "Documented docker compose command has no Compose file in its working directory.",
+        def add(finding: Finding) -> None:
+            if command.context is None or command.context.allows(finding.rule):
+                findings.append(finding)
+
+        compose_files, subcommand, tail, requested_profiles, invocation_error, project_directory = _compose_invocation(root, command)
+        if invocation_error or not compose_files or len(compose_files) > 16:
+            reason = invocation_error or ("too many Compose files" if compose_files else "no Compose file in its working directory")
+            add(Finding(
+                "RL011", "error", f"Documented docker compose command cannot be verified: {reason}.",
                 doc_display, command.line,
                 suggestion="Add compose.yaml/docker-compose.yml or document the correct -f/--file path.",
             ))
             continue
-        compose_display = display_path(root, compose_file)
-        data, error = _load_compose(root, compose_file)
-        if error:
-            findings.append(Finding(
-                "RL011", "error", f'Documented Compose file "{compose_display}" cannot be verified: {error}.',
-                doc_display, command.line,
-                suggestion="Fix the Compose file or update the documented command.",
-            ))
+        compose_file = compose_files[0]
+        compose_display = ", ".join(display_path(root, path) for path in compose_files)
+        services: dict = {}
+        failed = False
+        for path in compose_files:
+            data, error = _load_compose(root, path)
+            if error:
+                add(Finding(
+                    "RL011", "error", f'Documented Compose file "{display_path(root, path)}" cannot be verified: {error}.',
+                    doc_display, command.line,
+                    suggestion="Fix the Compose file or update the documented command.",
+                ))
+                failed = True
+                break
+            services_obj = data.get("services") if data else None
+            if isinstance(services_obj, dict):
+                services = _merge_services(services, services_obj)
+        if failed:
             continue
-        services_obj = data.get("services") if data else None
-        services = services_obj if isinstance(services_obj, dict) else {}
         documented_services = _service_args(subcommand, tail)
         available_profiles = _available_profiles(services)
         for profile in requested_profiles:
             if profile not in available_profiles:
-                findings.append(Finding(
+                add(Finding(
                     "RL019", "warning", f'Documented Docker Compose profile "{profile}" is not declared by any service.',
                     doc_display, command.line,
                     evidence=f"Available profiles in {compose_display}: {', '.join(sorted(available_profiles)) or '(none)'}",
@@ -264,7 +308,7 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
         if host_ports:
             for port, port_line in _nearby_localhost_ports(text, command.line):
                 if port not in host_ports:
-                    findings.append(Finding(
+                    add(Finding(
                         "RL020", "warning", f'Documented localhost port {port} is not published by the referenced Compose model.',
                         doc_display, port_line,
                         evidence=f"Published host ports in {compose_display}: {', '.join(str(value) for value in sorted(host_ports))}",
@@ -274,7 +318,7 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
         for service in documented_services:
             if service not in services:
                 evidence = ", ".join(sorted(str(name) for name in services)[:30]) or "(none)"
-                findings.append(Finding(
+                add(Finding(
                     "RL012", "error", f'Documented Docker Compose service "{service}" does not exist.',
                     doc_display, command.line,
                     evidence=f"Available services in {compose_display}: {evidence}",
@@ -283,11 +327,13 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
 
         for service_name, service_data in services.items():
             for env_file in _env_files(service_data):
+                if command.context is not None and not command.context.allows('RL013'):
+                    continue
                 key = (compose_display, env_file)
                 if key in checked_env_files:
                     continue
                 checked_env_files.add(key)
-                resolved = resolve_inside(root, compose_file.parent, env_file)
+                resolved = resolve_inside(root, project_directory or compose_file.parent, env_file)
                 if resolved is None:
                     continue
                 try:
@@ -295,9 +341,9 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
                 except OSError:
                     exists = False
                 if not exists:
-                    findings.append(Finding(
+                    add(Finding(
                         "RL013", "error", f'Compose service "{service_name}" references missing env_file "{env_file}".',
-                        compose_display, 1,
+                        display_path(root, compose_file), 1,
                         suggestion="Add the env file or correct the env_file path in Compose.",
                     ))
     return findings

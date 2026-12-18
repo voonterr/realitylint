@@ -24,4 +24,6 @@ RULES: dict[str, tuple[str, str]] = {
     "RL020": ("Documented localhost port is published", "Nearby localhost ports in Compose setup docs should match published host ports."),
     "RL021": ("Go version claim matches go.mod", "Human-readable Go version claims should stay aligned with the go.mod language directive."),
     "RL022": ("Rust version claim matches MSRV", "Human-readable Rust version claims should stay aligned with Cargo package.rust-version."),
+    "RL023": ("Snippet context is valid", "A realitylint-context directive must specify safe repository paths and known rules for the next shell fence."),
 }
+

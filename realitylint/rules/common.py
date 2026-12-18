@@ -4,6 +4,8 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ..context import SnippetContext, snippet_contexts
+
 SHELL_LANGS = {"", "bash", "sh", "shell", "shell-session", "console", "zsh", "fish", "powershell", "pwsh"}
 FENCE_RE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
 INLINE_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -15,6 +17,7 @@ class Command:
     line: int
     base: Path
     source: str = "fence"
+    context: SnippetContext | None = None
 
 
 def display_path(root: Path, path: Path) -> str:
@@ -92,6 +95,7 @@ def _cd_target(segment: str) -> str | None:
 
 def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str, ...]) -> list[Command]:
     lines = text.splitlines()
+    contexts, _errors = snippet_contexts(root, text)
     commands: list[Command] = []
     active_char: str | None = None
     active_len = 0
@@ -108,7 +112,8 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                 info = match.group("info").strip()
                 lang = info.split(None, 1)[0].lower() if info else ""
                 active_shell = lang in SHELL_LANGS
-                base = root
+                context = contexts.get(line_no)
+                base = context.cwd if context else root
                 continue
         else:
             stripped = content.lstrip(" ")
@@ -119,6 +124,9 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                 base = root
                 continue
             if active_shell:
+                context = contexts.get(line_no)
+                if context is not None and not context.valid:
+                    continue
                 raw = content.strip()
                 if not raw or raw.startswith("#"):
                     continue
@@ -138,11 +146,13 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                                 pass
                         continue
                     if any(re.search(keyword, segment, re.I) for keyword in keywords):
-                        commands.append(Command(segment, line_no, base, "fence"))
+                        commands.append(Command(segment, line_no, base, "fence", context))
 
     # Inline code is useful for compact command examples. It always starts at repo root.
     for match in INLINE_RE.finditer(text):
         snippet = match.group(1).strip()
+        if text.count('\n', 0, match.start()) + 1 in contexts:
+            continue
         # Inline documentation often describes command syntax with metavariables.
         # Treat those as syntax, not as a concrete repository claim.
         if re.search(r"<[^>]+>|\b(?:NAME|PATH|TARGET|FEATURE|SERVICE|COMMAND)\b", snippet):
@@ -159,3 +169,4 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
             seen.add(key)
             result.append(command)
     return result
+
