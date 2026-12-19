@@ -5,6 +5,7 @@ import fnmatch
 from typing import Iterable
 
 from .config import apply_config, load_config
+from .context import snippet_contexts
 from .directives import apply_directives
 from .models import Finding
 from .rules.docker import scan_docker_drift
@@ -85,7 +86,16 @@ def scan_project(root: Path, readme: str = "README.md", *, all_docs: bool = Fals
         findings.extend(scan_go_drift(root, doc))
         findings.extend(scan_rust_drift(root, doc))
     findings.extend(scan_environment_drift(root, docs))
+    contexts_by_doc = {}
+    for doc in docs:
+        try:
+            if doc.stat().st_size <= 5 * 1024 * 1024:
+                contexts_by_doc[doc.relative_to(root).as_posix()] = snippet_contexts(root, doc.read_text(encoding='utf-8', errors='replace'))[0]
+        except OSError:
+            continue
+    findings = [f for f in findings if f.rule == 'RL023' or f.line not in contexts_by_doc.get(f.file, {}) or contexts_by_doc[f.file][f.line].allows(f.rule)]
     findings = _dedupe(findings)
     findings = apply_directives(root, findings)
     findings = apply_config(findings, config)
     return _dedupe(findings)
+

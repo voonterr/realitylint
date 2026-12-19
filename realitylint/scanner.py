@@ -12,6 +12,7 @@ try:  # Python 3.11+
 except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
     import tomli as tomllib  # type: ignore[no-redef]
 
+from .context import SnippetContext, snippet_contexts
 from .models import Finding
 
 MAX_README_BYTES = 5 * 1024 * 1024
@@ -256,12 +257,15 @@ def _cd_target(segment: str) -> str | None:
     return value if value and value != "-" else None
 
 
-def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str, int, int]]) -> list[Command]:
+def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str, int, int]], contexts: dict[int, SnippetContext]) -> list[Command]:
     commands: list[Command] = []
     cwd_by_block: dict[int, Path] = {}
 
     for raw, line, block_id in fence_commands:
-        base = cwd_by_block.get(block_id, root)
+        context = contexts.get(line)
+        if context is not None and not context.valid:
+            continue
+        base = cwd_by_block.get(block_id, context.cwd if context else root)
         for segment in _split_shell_segments(raw):
             target = _cd_target(segment)
             if target is not None:
@@ -511,14 +515,18 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
     text = text or ""
 
     prose, fence_commands = _mask_and_extract_fences(text)
-    commands = _commands_with_bases(root, prose, fence_commands)
-    findings: list[Finding] = []
+    contexts, context_errors = snippet_contexts(root, text)
+    commands = _commands_with_bases(root, prose, fence_commands, contexts)
+    findings: list[Finding] = [Finding('RL023', 'error', 'Invalid snippet context: ' + msg, readme_display, line) for line, msg in context_errors]
     seen: set[tuple[str, int, str, str]] = set()
     package_cache: dict[Path, tuple[bool, dict | None, str | None]] = {}
     pyproject_cache: dict[Path, tuple[dict | None, str | None]] = {}
     make_cache: dict[Path, tuple[bool, set[str], str | None]] = {}
 
     def add(finding: Finding) -> None:
+        context = contexts.get(finding.line) if finding.file == readme_display else None
+        if context is not None and not context.allows(finding.rule):
+            return
         finding = Finding(
             finding.rule,
             finding.severity,
@@ -662,3 +670,4 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
             add(Finding("RL009", "notice", f'Inline path "{token}" was not found in the repository.', readme_display, _line_for(text, match.start()), suggestion="Confirm the path is still current."))
 
     return sorted(findings, key=lambda f: (f.line, f.rule, f.message))
+

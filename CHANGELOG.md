@@ -1,5 +1,22 @@
 # Changelog
 
+## 0.6.0
+
+- Add one-shot, declarative Markdown snippet context: repository-relative `cwd`, ordered `compose_files`, and an optional rule allowlist.
+- Add RL023 for malformed, unsafe, or unattached snippet context directives.
+- Verify multiple explicit Docker Compose files and conventional default overrides; combine services, profiles, ports and env-file references for static checks.
+- Resolve explicitly selected Cargo workspace packages and manifest paths for binary and feature checks.
+- Add 14 regression tests for snippet isolation, path containment, selective checks, Compose overlays and Cargo workspace resolution.
+
+## 0.5.1
+
+- Fix baseline filtering to preserve occurrence counts and report new duplicate findings. Legacy version 1 baselines suppress one occurrence per fingerprint; review remaining findings and regenerate the baseline when needed.
+- Unify GitHub Action annotations, exit status, and job summary so they use the same filtered findings and scan only once.
+- Respect optional Docker Compose env files (RL013).
+- Distinguish Go run targets from application arguments (RL015).
+- Recognize automatically discovered Cargo binaries and parse quoted/combined Cargo feature lists (RL017, RL018).
+- Add 14 regression and compatibility tests for these cases.
+
 ## 0.5.0
 
 - Add project-wide multi-document scanning with `--all-docs` and custom documentation globs.
@@ -46,3 +63,4 @@
 - Replaced regex-based pyproject metadata extraction with TOML parsing.
 - Added malformed metadata diagnostics (`RL010`).
 - Expanded regression/security test suite and packaging verification.
+

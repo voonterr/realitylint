@@ -20,11 +20,13 @@ RealityLint grows through **small deterministic rules** rather than trying to be
 
 ## v0.6 — Deeper ecosystem facts
 
-- Go module-path claims and deeper workspace/module discovery.
-- Rust workspace-aware package resolution and target discovery.
-- Docker Compose dynamic/interpolated port and multi-file merge verification.
-- Environment-variable ownership by service/subproject instead of project-wide union.
-- Better monorepo package discovery.
+- [x] Declarative per-snippet working directory and rule allowlists.
+- [x] Ordered Compose file context, explicit overlays and static merged service checks.
+- [x] Cargo resolution for one explicitly selected literal workspace package or manifest.
+- [x] Context-aware command checks for monorepos.
+- [ ] Go module-path claims and deeper workspace/module discovery.
+- [ ] Docker Compose runtime interpolation and full merge semantics.
+- [ ] Environment-variable ownership by service/subproject instead of project-wide union.
 
 ## v0.7 — Developer workflow
 
@@ -48,3 +50,4 @@ RealityLint grows through **small deterministic rules** rather than trying to be
 - Using an LLM as the source of truth for findings.
 - Claiming a project "works" based only on documentation text.
 - Replacing ecosystem-specific linters or test suites.
+
