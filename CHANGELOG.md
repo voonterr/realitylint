@@ -5,7 +5,8 @@
 - Distinguish toolchain requirements from release history, feature dates and wrapped examples.
 - Check command positions for Make and Python, recognize Makefile templates and British license names.
 - Exclude consumer launch examples, hypothetical Compose placeholders and npm operations unrelated to installing dependencies.
-- Add 29 paired regression tests with exact rule and line assertions.
+- Resolve inline commands under explicit Markdown folder instructions until dedent.
+- Add 32 paired regression tests with exact rule and line assertions.
 
 ## 0.6.1
 

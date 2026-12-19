@@ -269,6 +269,30 @@ def _cd_target(segment: str) -> str | None:
     return value if value and value != "-" else None
 
 
+def _list_directories(root: Path, prose: str) -> dict[int, Path]:
+    """Apply explicit folder instructions only to their indented child items."""
+    bases: dict[int, Path] = {}
+    stack: list[tuple[int, Path]] = []
+    for line_no, raw in enumerate(prose.splitlines(), 1):
+        if not raw.strip():
+            continue
+        line = raw.expandtabs(4)
+        indent = len(line) - len(line.lstrip())
+        while stack and stack[-1][0] >= indent:
+            stack.pop()
+        if stack:
+            bases[line_no] = stack[-1][1]
+        match = re.fullmatch(
+            r"(?:\d+[.)]\s+|[-*+]\s+)?in (?:the )?`([^`]+)` (?:folder|directory):",
+            line.strip(), re.I,
+        )
+        if match:
+            target = _safe_repo_path(root, bases.get(line_no, root), match[1])
+            if target and target.is_dir():
+                stack.append((indent, target))
+    return bases
+
+
 def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str, int, int]], contexts: dict[int, SnippetContext]) -> list[Command]:
     commands: list[Command] = []
     cwd_by_block: dict[int, Path] = {}
@@ -308,6 +332,7 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
                 commands.append(Command(segment, line, base))
         cwd_by_block[block_id] = base
 
+    list_bases = _list_directories(root, prose)
     for match in INLINE_CODE_RE.finditer(prose):
         snippet = match.group(1).strip()
         if not snippet:
@@ -317,7 +342,8 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
         if "path/to/" in lowered or re.fullmatch(r"make\s+(?:target|<[^>]+>)", lowered):
             continue
         if re.search(r"\b(?:npm|pnpm|yarn|bun|pip|python|python3|py|make|cp|copy|copy-item)\b", snippet, re.I):
-            commands.append(Command(snippet, _line_for(prose, match.start()), root))
+            line = _line_for(prose, match.start())
+            commands.append(Command(snippet, line, list_bases.get(line, root)))
     return commands
 
 

@@ -129,3 +129,16 @@ class ClaimTests(unittest.TestCase):
     def test_inline_environment_requirement(self):
         self.check("Install the Go toolchain (Go 1.18 or higher is required).", [("RL021", 1)],
                    {"go.mod":"module demo\ngo 1.25\n"})
+
+    def test_scoped_directory_and_dedent(self):
+        ui = self.root / "ui"
+        ui.mkdir()
+        (ui / "package.json").write_text('{"scripts":{"build":"vite"}}')
+        text = "1. In the `ui` folder:\n    1. Run `npm run build`.\n\n    2. Run `npm run gone`.\n2. Run `npm run build`."
+        self.check(text, [("RL001", 4), ("RL001", 5)])
+
+    def test_nonexistent_directory_does_not_hide_error(self):
+        self.check("In the `missing` directory:\n  Run `npm start`.", [("RL001", 2)])
+
+    def test_directory_cannot_escape_repository(self):
+        self.check("In the `../` directory:\n  Run `npm run absent`.", [("RL001", 2)])
