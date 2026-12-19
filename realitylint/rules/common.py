@@ -6,6 +6,8 @@ from pathlib import Path
 
 from ..context import SnippetContext, snippet_contexts
 
+CONSOLE_PROMPT = re.compile(r"^(?:\$|>)\s+|^[^@\s]+@[^:\s]+:[^$#]*[$#]")
+ABSOLUTE_DIR = re.compile(r"^(?:/|[A-Za-z]:[\\/])")
 SHELL_LANGS = {"", "bash", "sh", "shell", "shell-session", "console", "zsh", "fish", "powershell", "pwsh"}
 FENCE_RE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
 INLINE_RE = re.compile(r"(?<!`)`([^`\n]+)`(?!`)")
@@ -112,6 +114,7 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                 info = match.group("info").strip()
                 lang = info.split(None, 1)[0].lower() if info else ""
                 active_shell = lang in SHELL_LANGS
+                prompted = external = False
                 context = contexts.get(line_no)
                 base = context.cwd if context else root
                 continue
@@ -128,6 +131,11 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                 if context is not None and not context.valid:
                     continue
                 raw = content.strip()
+                if lang in {"console", "shell-session"}:
+                    if CONSOLE_PROMPT.match(raw):
+                        prompted = True
+                    elif prompted:
+                        continue
                 if not raw or raw.startswith("#"):
                     continue
                 raw = re.sub(r"^(?:\$|>)\s+", "", raw)
@@ -137,6 +145,9 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                 for segment in _split_shell(raw):
                     target = _cd_target(segment)
                     if target is not None:
+                        if ABSOLUTE_DIR.match(target):
+                            external = True
+                            continue
                         candidate = resolve_inside(root, base, target)
                         if candidate is not None:
                             try:
@@ -145,7 +156,7 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
                             except OSError:
                                 pass
                         continue
-                    if any(re.search(keyword, segment, re.I) for keyword in keywords):
+                    if not external and any(re.search(keyword, segment, re.I) for keyword in keywords):
                         commands.append(Command(segment, line_no, base, "fence", context))
 
     # Inline code is useful for compact command examples. It always starts at repo root.
@@ -170,3 +181,33 @@ def extract_commands(root: Path, doc_path: Path, text: str, keywords: tuple[str,
             result.append(command)
     return result
 
+
+
+# Only explicit file creation instructions establish tutorial inputs.
+_CREATED_FILE = re.compile(
+    r"\b(?:create|save|write)\s+(?:(?:this|the|a|your|new|code|above|example|following|file|named|called|as|in|to)\s+)*"
+    r"[`'\"]?([\w./-]+\.(?:py|go))\b", re.I,
+)
+
+
+def tutorial_files(text: str, command_lines: set[int]) -> dict[int, frozenset[str]]:
+    """Track named inputs in prose across tutorial steps, resetting for checkout instructions."""
+    result = {}
+    files: frozenset[str] = frozenset()
+    fence = None
+    for number, line in enumerate(text.splitlines(), 1):
+        if number in command_lines and files:
+            result[number] = files
+        if fence:
+            if re.fullmatch(r" {0,3}" + re.escape(fence[0]) + rf"{{{len(fence)},}}\s*", line):
+                fence = None
+            continue
+        opening = FENCE_RE.match(line)
+        if opening:
+            fence = opening["fence"]
+            continue
+        if re.match(r"^ {0,3}#{1,6}\s+(?:development|contributing|build|testing|installation|repository)\b", line, re.I):
+            files = frozenset()
+        for match in _CREATED_FILE.finditer(line):
+            files = files.union((match[1].removeprefix("./"),))
+    return result

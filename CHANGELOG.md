@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1
+
+- Separate inline code from Markdown links and require stronger evidence for repository paths.
+  RL009 recognizes literal entries in root and adjacent .gitignore files, without glob expansion.
+- Distinguish named tutorial files, generated apps, external directories, console output and
+  package installs from commands intended for the checkout.
+- Recognize common split license filenames and skip bare inline Docker Compose mentions.
+- Exclude historical Go references, benchmark environments and requirements for other module majors.
+- Add regression tests pairing ambiguous documentation with actual drift.
+
 ## 0.6.0
 
 - Add one-shot, declarative Markdown snippet context: repository-relative `cwd`, ordered `compose_files`, and an optional rule allowlist.

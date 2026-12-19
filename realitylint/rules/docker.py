@@ -261,6 +261,9 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
     checked_env_files: set[tuple[str, str]] = set()
 
     for command in commands:
+        if command.source == "inline" and re.fullmatch(r"docker\s+compose", command.text):
+            continue
+
         def add(finding: Finding) -> None:
             if command.context is None or command.context.allows(finding.rule):
                 findings.append(finding)

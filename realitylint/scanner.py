@@ -14,6 +14,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
 
 from .context import SnippetContext, snippet_contexts
 from .models import Finding
+from .rules.common import ABSOLUTE_DIR, CONSOLE_PROMPT, tutorial_files
 
 MAX_README_BYTES = 5 * 1024 * 1024
 MAX_METADATA_BYTES = 2 * 1024 * 1024
@@ -26,7 +27,7 @@ ENV_COPY_RE = re.compile(
     re.I,
 )
 PYTHON_FILE_RE = re.compile(
-    r"\b(?:python(?:3(?:\.\d+)?)?|py)(?:\s+-[A-Za-z0-9_.-]+)*\s+"
+    r"(?<![\w.])(?:python(?:3(?:\.\d+)?)?|py)(?:\s+-[A-Za-z0-9_.-]+)*\s+"
     r"(?P<path>[\"']?[^\s\"']+\.py[\"']?)\b",
     re.I,
 )
@@ -177,6 +178,7 @@ def _mask_and_extract_fences(text: str) -> tuple[str, list[tuple[str, int, int]]
             info = m.group("info").strip()
             lang = info.split(None, 1)[0].lower() if info else ""
             active_shell = lang in SHELL_LANGS
+            prompted = False
             block_id += 1
             masked.append(" " * len(content) + newline)
             continue
@@ -193,6 +195,12 @@ def _mask_and_extract_fences(text: str) -> tuple[str, list[tuple[str, int, int]]
 
         if active_shell:
             command = content.strip()
+            if lang in {"console", "shell-session"}:
+                if CONSOLE_PROMPT.match(command):
+                    prompted = True
+                elif prompted:
+                    masked.append(" " * len(content) + newline)
+                    continue
             if command and not command.startswith("#"):
                 command = re.sub(r"^(?:\$|>)\s+", "", command)
                 command = re.sub(r"^PS\s+[^>]*>\s*", "", command, flags=re.I)
@@ -261,7 +269,15 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
     commands: list[Command] = []
     cwd_by_block: dict[int, Path] = {}
 
+    external_block = None
+    generated_app = False
+    prose_lines = prose.splitlines()
+    previous = 0
     for raw, line, block_id in fence_commands:
+        for entry in prose_lines[previous:line - 1]:
+            if re.match(r"^\s*#+\s", entry):
+                generated_app = False
+        previous = line
         context = contexts.get(line)
         if context is not None and not context.valid:
             continue
@@ -269,6 +285,11 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
         for segment in _split_shell_segments(raw):
             target = _cd_target(segment)
             if target is not None:
+                if ABSOLUTE_DIR.match(target):
+                    external_block = block_id
+                    intro = " ".join(prose_lines[max(0, line - 8):line - 1])
+                    generated_app = bool(re.search(r"\b(?:create|generate) (?:the |an? |your )?(?:app(?:lication)?|project)\b", intro, re.I))
+                    continue
                 next_base = _safe_repo_path(root, base, target)
                 if next_base is not None:
                     try:
@@ -279,7 +300,8 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
                     except OSError:
                         pass
                 continue
-            commands.append(Command(segment, line, base))
+            if context or (external_block != block_id and not generated_app):
+                commands.append(Command(segment, line, base))
         cwd_by_block[block_id] = base
 
     for match in INLINE_CODE_RE.finditer(prose):
@@ -448,6 +470,8 @@ def _manager_used(command: str) -> str | None:
     tail = command[m.end():].lstrip()
     if not tail or tail.startswith("--version"):
         return None
+    if re.match(r"(?:add|i|install)\s+(?:--?[\w=-]+\s+)*[^\s-]", tail):
+        return None
     return manager
 
 
@@ -480,14 +504,37 @@ def _pip_pins(command: str) -> list[tuple[str, str]]:
     return [(pkg.split("[", 1)[0], version) for pkg, version in PIN_RE.findall(command[m.end():])]
 
 
-def _looks_like_repo_path(token: str) -> bool:
+def _looks_like_repo_path(root: Path, token: str, prefix: str) -> bool:
     if not token or " " in token or token.startswith(("http", "./", "../", "~", "$")):
         return False
     if not ("/" in token or "\\" in token):
         return False
     if any(ch in token for ch in ("*", "?", "{", "}", "[", "]")):
         return False
-    return bool(re.fullmatch(r"[A-Za-z0-9_./\\-]+", token))
+    if token.startswith(("-", "/", "\\")) or not re.fullmatch(r"[A-Za-z0-9_./\\-]+", token):
+        return False
+    path = Path(token.replace("\\", "/"))
+    if len(path.parts) < 2:
+        return False
+    # Require evidence of a repository directory for ambiguous package/file names.
+    if path.suffix and re.search(r"\b(?:file|located at|lives at|see also|open|edit)\s+$", prefix, re.I):
+        return True
+    if path.parts[0] in {"src", "config", "scripts", "docs", "tests"}:
+        return True
+    parent = _safe_repo_path(root, root, path.parts[0])
+    return bool(path.suffix and parent is not None and parent.is_dir())
+
+
+def _explicitly_ignored(root: Path, path: Path, cache: dict[Path, set[str]]) -> bool:
+    """Recognize literal local/generated filenames, without interpreting globs."""
+    for directory in dict.fromkeys((path.parent, root)):
+        if directory not in cache:
+            content, _ = _read_small_text(root, directory / ".gitignore", MAX_METADATA_BYTES)
+            cache[directory] = {line.strip().lstrip("/") for line in (content or "").splitlines()}
+        relative = path.relative_to(directory).as_posix()
+        if relative in cache[directory] and "!" + relative not in cache[directory]:
+            return True
+    return False
 
 
 def scan(root: Path, readme: str = "README.md") -> list[Finding]:
@@ -557,7 +604,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
         return make_cache[base]
 
     # RL002: Markdown links/images must resolve relative to the README file.
-    for target, offset in _markdown_links(prose):
+    link_prose = INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), prose)
+    for target, offset in _markdown_links(link_prose):
         clean = _clean_link_target(target)
         if not clean:
             continue
@@ -566,6 +614,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
             add(Finding("RL002", "error", f'Documented local link target "{clean}" does not exist.', readme_display, _line_for(text, offset), suggestion="Fix the link or add the referenced file."))
 
     # Command-based deterministic checks.
+    created = tutorial_files(prose, {c.line for c in commands})
+    lines = text.splitlines()
     for command in commands:
         base_display = _display_path(root, command.base)
 
@@ -602,6 +652,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
         # RL005: Python entry files must exist as files.
         for match in PYTHON_FILE_RE.finditer(command.text):
             target = match.group("path").strip('"\'')
+            if command.base == root and target.removeprefix("./") in created.get(command.line, ()):
+                continue
             path = _safe_repo_path(root, command.base, target)
             if path is not None and not _is_regular_file_inside(root, path):
                 add(Finding("RL005", "error", f'Documented Python entry file "{target}" does not exist as a file.', readme_display, command.line, suggestion="Correct the command or add the entry file."))
@@ -619,6 +671,13 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
                 continue
             make_invocations.append((command.base, match.group(1)))
 
+        if make_invocations:
+            # Distinguish demonstrations of another build from checkout instructions.
+            lead = "\n".join(lines[max(0, command.line - 4):command.line - 1])
+            if not contexts.get(command.line) and re.search(
+                r"\b(?:source tree|external repository|external repo)\]\(https?://|`make` (?:will|would) (?:refuse|fail)\b", lead, re.I
+            ):
+                make_invocations.clear()
         for make_base, target in make_invocations:
             make_display = _display_path(root, make_base)
             make_exists, targets, make_err = make_for(make_base)
@@ -657,16 +716,21 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
     # RL008: common license claim requires a regular license file.
     license_match = LICENSE_CLAIM_RE.search(prose)
     if license_match:
-        if not any(_is_regular_file_inside(root, root / name) for name in ("LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md")):
+        names = (
+            "LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md",
+            "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-APACHE-2.0", "LICENSE-BSD", "LICENCE",
+        )
+        if not any(_is_regular_file_inside(root, root / name) for name in names):
             add(Finding("RL008", "warning", "README claims a license, but no LICENSE/COPYING file was found.", readme_display, _line_for(text, license_match.start()), suggestion="Add the license file or remove the claim."))
 
     # RL009: obvious inline repository paths. Notice only to keep false-positive cost low.
+    ignore_cache: dict[Path, set[str]] = {}
     for match in INLINE_CODE_RE.finditer(prose):
         token = match.group(1).strip()
-        if not _looks_like_repo_path(token):
+        if not _looks_like_repo_path(root, token, prose[max(0, match.start() - 48):match.start()]):
             continue
         path = _safe_repo_path(root, root, token)
-        if path is not None and not path.exists():
+        if path is not None and not path.exists() and not _explicitly_ignored(root, path, ignore_cache):
             add(Finding("RL009", "notice", f'Inline path "{token}" was not found in the repository.', readme_display, _line_for(text, match.start()), suggestion="Confirm the path is still current."))
 
     return sorted(findings, key=lambda f: (f.line, f.rule, f.message))
