@@ -260,8 +260,14 @@ def scan_docker_drift(root: Path, doc_path: Path) -> list[Finding]:
     findings: list[Finding] = []
     checked_env_files: set[tuple[str, str]] = set()
 
+    lines = text.splitlines()
     for command in commands:
         if command.source == "inline" and re.fullmatch(r"docker\s+compose", command.text):
+            continue
+
+        if command.source == "inline" and re.search(
+            r"\b(?:maybe|imagine|suppose|for example|I could)\b", lines[command.line - 1], re.I
+        ) and re.search(r"\b(?:my[-_]?service|example[-_]?service|your[-_]?service)\b", command.text, re.I):
             continue
 
         def add(finding: Finding) -> None:

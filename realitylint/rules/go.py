@@ -5,7 +5,7 @@ import shlex
 from pathlib import Path
 
 from ..models import Finding
-from .common import display_path, extract_commands, resolve_inside, tutorial_files
+from .common import version_requirement, display_path, extract_commands, resolve_inside, tutorial_files
 
 GO_CLAIM_RE = re.compile(r"\bGo\s+(?:version\s+)?v?(\d+\.\d+(?:\.\d+)?)\+?", re.I)
 GO_DIRECTIVE_RE = re.compile(r"(?m)^go\s+(\d+\.\d+(?:\.\d+)?)\s*$")
@@ -108,11 +108,9 @@ def scan_go_drift(root: Path, doc_path: Path) -> list[Finding]:
         return findings
     actual, major = metadata
     for match in GO_CLAIM_RE.finditer(text):
+        if not version_requirement(text, match):
+            continue
         prefix = text[text.rfind("\n", 0, match.start()) + 1:match.start()]
-        if re.search(r"\b(?:introduced|added|available|since|appeared|released)(?:\s+in)?\s*$", prefix, re.I):
-            continue
-        if re.search(r"\b(?:results|benchmarks?|measured|tested)\b.*\b(?:with|using|on)\s*$", prefix, re.I):
-            continue
         documented = match.group(1)
         release = re.search(r"\bv(\d+)\s+(?:requires?|supports?|needs?)\s*$", prefix, re.I)
         if major and release and release[1] != major:

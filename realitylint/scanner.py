@@ -26,15 +26,19 @@ ENV_COPY_RE = re.compile(
     r"(?P<dst>[\"']?\.env[\"']?)(?:\s|$)",
     re.I,
 )
+# Match executable positions only. Quoted benchmark arguments and help prose
+# can themselves contain strings such as "make clean" or "python app.py".
+COMMAND_PREFIX = r"^\s*(?:(?:sudo|env|time|command|[A-Za-z_]\w*=\S+)\s+)*"
 PYTHON_FILE_RE = re.compile(
+    COMMAND_PREFIX + r"(?:(?:uv|poetry|pipenv|pdm|hatch)\s+run\s+)?"
     r"(?<![\w.])(?:python(?:3(?:\.\d+)?)?|py)(?:\s+-[A-Za-z0-9_.-]+)*\s+"
     r"(?P<path>[\"']?[^\s\"']+\.py[\"']?)\b",
     re.I,
 )
-MAKE_RE = re.compile(r"\bmake\s+(?!-)([A-Za-z0-9_.-]+)")
+MAKE_RE = re.compile(COMMAND_PREFIX + r"make\s+(?!-)([A-Za-z0-9_.-]+)(?=\s|$)")
 PIP_COMMAND_RE = re.compile(r"\b(?:(?:python(?:3(?:\.\d+)?)?|py)\s+-m\s+)?pip(?:3)?\s+install\b", re.I)
 PIN_RE = re.compile(r"\b([A-Za-z0-9_.-]+(?:\[[A-Za-z0-9_,.-]+\])?)==([0-9][A-Za-z0-9_.+!-]*)")
-MANAGER_COMMAND_RE = re.compile(r"\b(npm|pnpm|yarn|bun)\b", re.I)
+MANAGER_COMMAND_RE = re.compile(COMMAND_PREFIX + r"(npm|pnpm|yarn|bun)\b", re.I)
 LICENSE_CLAIM_RE = re.compile(r"\b(?:MIT|Apache(?:-2\.0)?|GPL(?:v?3)?|BSD)\s+licen[cs]e\b", re.I)
 FENCE_START_RE = re.compile(r"^(?P<indent> {0,3})(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)$")
 
@@ -75,7 +79,7 @@ MANAGER_CWD_RE = {
     "pnpm": re.compile(rf"\bpnpm\s+(?:--dir(?:=|\s+)|-C\s+)(?P<path>{PATH_ARG_RE})", re.I),
     "bun": re.compile(rf"\bbun\s+--cwd(?:=|\s+)(?P<path>{PATH_ARG_RE})", re.I),
 }
-MAKE_CWD_RE = re.compile(rf"\bmake\s+(?:-C\s+|--directory(?:=|\s+))(?P<path>{PATH_ARG_RE})\s+(?P<target>[A-Za-z0-9_.-]+)", re.I)
+MAKE_CWD_RE = re.compile(COMMAND_PREFIX + rf"make\s+(?:-C\s+|--directory(?:=|\s+))(?P<path>{PATH_ARG_RE})\s+(?P<target>[A-Za-z0-9_.-]+)", re.I)
 
 
 @dataclass(frozen=True)
@@ -468,7 +472,9 @@ def _manager_used(command: str) -> str | None:
         return None
     manager = m.group(1).lower()
     tail = command[m.end():].lstrip()
-    if not tail or tail.startswith("--version"):
+    if not tail or tail.startswith("--version") or re.match(r"(?:un)?link\b", tail):
+        return None
+    if manager == "npm" and re.match(r"(?:test|start|stop|restart|run)\b", tail):
         return None
     if re.match(r"(?:add|i|install)\s+(?:--?[\w=-]+\s+)*[^\s-]", tail):
         return None
@@ -616,11 +622,27 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
     # Command-based deterministic checks.
     created = tutorial_files(prose, {c.line for c in commands})
     lines = text.splitlines()
+    prose_lines_for_examples = prose.splitlines()
+    example_lines = set()
+    example = has_python = False
+    for number, line in enumerate(lines, 1):
+        if re.match(r"^ {0,3}#{1,6}\s", prose_lines_for_examples[number - 1]):
+            has_python = False
+            example = bool(re.search(r"\b(?:examples?|tutorial|walkthrough)\b", line, re.I))
+        if example and re.match(r"^\s*(?:`{3,}|~{3,})(?:python|py)\b", line, re.I):
+            has_python = True
+        if has_python:
+            example_lines.add(number)
     for command in commands:
         base_display = _display_path(root, command.base)
 
         # RL001: package scripts must exist in the package.json for the command's working directory.
+        lead = "\n".join(lines[max(0, command.line - 11):command.line])
         for manager, script in _documented_scripts(command.text):
+            if script == "start" and not contexts.get(command.line) and re.search(
+                r"\byour app(?:lication)?\b.*?\bin this example\b", lead.split("\n#")[-1], re.I | re.S
+            ):
+                continue
             package_base = _manager_base(root, command.base, command.text, manager)
             package_display = _display_path(root, package_base)
             package_exists, package, package_err = package_for(package_base)
@@ -652,6 +674,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
         # RL005: Python entry files must exist as files.
         for match in PYTHON_FILE_RE.finditer(command.text):
             target = match.group("path").strip('"\'')
+            if command.line in example_lines and "/" not in target and "\\" not in target and not contexts.get(command.line):
+                continue
             if command.base == root and target.removeprefix("./") in created.get(command.line, ()):
                 continue
             path = _safe_repo_path(root, command.base, target)
@@ -684,6 +708,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
             if make_err:
                 add(Finding("RL010", "warning", f"Could not read {make_display}/Makefile: {make_err}.", readme_display, command.line, suggestion="Fix the Makefile so README claims can be verified."))
             elif not make_exists:
+                if any(_is_regular_file_inside(root, make_base / name) for name in ("Makefile.in", "Makefile.am")):
+                    continue
                 add(Finding("RL006", "error", f'Documented Make target "{target}" has no Makefile in working directory "{make_display}".', readme_display, command.line, suggestion="Correct the working directory/README command or add a Makefile."))
             elif target not in targets:
                 evidence = ", ".join(sorted(targets)[:30]) or "(none)"
@@ -720,7 +746,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
             "LICENSE", "LICENSE.md", "LICENSE.txt", "COPYING", "COPYING.md",
             "LICENSE-MIT", "LICENSE-APACHE", "LICENSE-APACHE-2.0", "LICENSE-BSD", "LICENCE",
         )
-        if not any(_is_regular_file_inside(root, root / name) for name in names):
+        variants = {name.replace("LICENSE", "LICENCE") for name in names}
+        if not any(_is_regular_file_inside(root, root / name) for name in variants.union(names)):
             add(Finding("RL008", "warning", "README claims a license, but no LICENSE/COPYING file was found.", readme_display, _line_for(text, license_match.start()), suggestion="Add the license file or remove the claim."))
 
     # RL009: obvious inline repository paths. Notice only to keep false-positive cost low.

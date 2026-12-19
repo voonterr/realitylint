@@ -211,3 +211,39 @@ def tutorial_files(text: str, command_lines: set[int]) -> dict[int, frozenset[st
         for match in _CREATED_FILE.finditer(line):
             files = files.union((match[1].removeprefix("./"),))
     return result
+
+
+def version_requirement(text: str, match: re.Match[str]) -> bool:
+    """Compare project requirements, not every mention of a compiler release."""
+    # Include soft wraps within the current paragraph, bounded for large docs.
+    window = text[max(0, match.start() - 400):match.start()].lower()
+    paragraph = re.split(r"\n[ \t]*\n", window)[-1]
+    prefix = paragraph.split("\n")[-1]
+    sentence = re.split(r"[.!?]\s+|\n(?=[-*#]|requires?\s|minimum\s)", paragraph)[-1]
+    suffix = text[match.end():match.end() + 80].split("\n", 1)[0].lower()
+    if re.search(r"\b(?:for example|nightly|introduced|as of)\b|\bsince\s*$"
+                 r"|\bfrom\s+v?\d+\.\d+(?:\.\d+)?\s+onward", sentence):
+        return False
+    if re.search(r"\b(?:requires?|needs?|minimum|at least|msrv|prerequisites?|requirements?)"
+                 r"[\s:*>=-]*$", sentence):
+        return True
+    if prefix.rstrip().endswith("(") and not re.search(r"\b(?:required|needed|minimum)\b", suffix):
+        # A parenthetical platform/feature version alone need not constrain the project.
+        if not re.search(r"\b(?:install|build|requirements?|prerequisites?)\b", prefix):
+            return False
+    if re.match(r"\s+(?:is required|or (?:later|newer|higher)|and above)\b", suffix):
+        return True
+    # A bare version heading can select one of several installation methods.
+    # An explicit prerequisite or build requirement above still takes precedence.
+    if re.fullmatch(r"\s*#{1,6}\s*", prefix):
+        tool = match[0].split()[0]
+        if re.search(rf"(?im)^#{{1,6}}\s+{tool}\s+(?:version\s+)?(?:<|before\b|prior to\b)",
+                     window):
+            return False
+    # A standalone version in a prerequisites list is also a claim.
+    if not prefix.strip(" \t-*#>`") and not suffix.strip(" \t.*`"):
+        return match[0].endswith("+") or bool(re.search(
+            r"(?im)^(?:#+\s*)?(?:requirements|prerequisites|dependencies)\s*:?\s*$",
+            text[max(0, match.start() - 300):match.start()],
+        ))
+    return False
