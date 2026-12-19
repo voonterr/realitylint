@@ -11,7 +11,7 @@ except ModuleNotFoundError:  # pragma: no cover
     import tomli as tomllib  # type: ignore[no-redef]
 
 from ..models import Finding
-from .common import display_path, extract_commands, resolve_inside
+from .common import version_requirement, display_path, extract_commands, resolve_inside
 
 def _cargo_options(command: str) -> list[str]:
     try:
@@ -209,6 +209,8 @@ def scan_rust_drift(root: Path, doc_path: Path) -> list[Finding]:
         if data is not None:
             manifests.append((root, data))
     for match in RUST_CLAIM_RE.finditer(text):
+        if not version_requirement(text, match):
+            continue
         documented = match.group(1)
         actual: str | None = None
         for _base, data in manifests:
