@@ -347,7 +347,7 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
     return commands
 
 
-def _markdown_links(text: str) -> Iterable[tuple[str, int]]:
+def _markdown_links(text: str) -> Iterable[tuple[str, int, int]]:
     """Extract common inline Markdown link/image destinations, including nested parentheses and optional titles."""
     i = 0
     while True:
@@ -363,7 +363,7 @@ def _markdown_links(text: str) -> Iterable[tuple[str, int]]:
         if text[pos] == "<":
             end = text.find(">", pos + 1)
             if end >= 0:
-                yield text[pos + 1:end], marker
+                yield text[pos + 1:end], marker, end + 1
                 i = end + 1
                 continue
         depth = 0
@@ -384,7 +384,7 @@ def _markdown_links(text: str) -> Iterable[tuple[str, int]]:
                 break
             pos += 1
         if pos > start:
-            yield text[start:pos].replace("\\(", "(").replace("\\)", ")"), marker
+            yield text[start:pos].replace("\\(", "(").replace("\\)", ")"), marker, pos
         i = max(marker + 2, pos + 1)
 
 
@@ -614,6 +614,7 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
             max(1, finding.line),
             _escape_control(finding.evidence, 500) if finding.evidence else None,
             _escape_control(finding.suggestion, 500) if finding.suggestion else None,
+            finding.column, finding.end_column,
         )
         key = (finding.rule, finding.line, finding.message, finding.file)
         if key not in seen:
@@ -637,13 +638,15 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
 
     # RL002: Markdown links/images must resolve relative to the README file.
     link_prose = INLINE_CODE_RE.sub(lambda m: " " * len(m[0]), prose)
-    for target, offset in _markdown_links(link_prose):
+    for target, offset, end in _markdown_links(link_prose):
         clean = _clean_link_target(target)
         if not clean:
             continue
         path = _safe_repo_path(root, readme_path.parent, clean)
         if path is not None and not path.exists():
-            add(Finding("RL002", "error", f'Documented local link target "{clean}" does not exist.', readme_display, _line_for(text, offset), suggestion="Fix the link or add the referenced file."))
+            column = offset - text.rfind("\n", 0, offset)
+            end_column = column + end - offset if "\n" not in text[offset:end] else None
+            add(Finding("RL002", "error", f'Documented local link target "{clean}" does not exist.', readme_display, _line_for(text, offset), suggestion="Fix the link or add the referenced file.", column=column, end_column=end_column))
 
     # Command-based deterministic checks.
     created = tutorial_files(prose, {c.line for c in commands})

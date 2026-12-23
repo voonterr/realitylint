@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 try:
@@ -57,9 +57,6 @@ def apply_config(findings: list[Finding], config: Config) -> list[Finding]:
         if override == "off":
             continue
         if override in {"error", "warning", "notice"} and override != finding.severity:
-            finding = Finding(
-                finding.rule, override, finding.message, finding.file, finding.line,
-                finding.evidence, finding.suggestion,
-            )
+            finding = replace(finding, severity=override)
         result.append(finding)
     return result

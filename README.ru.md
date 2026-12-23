@@ -308,3 +308,4 @@ RealityLint v0.5 — **beta**. Проект намеренно проверяе�
 
 MIT License. Copyright © 2026 voonterr. См. [LICENSE](LICENSE).
 
+См. [руководство по новым командам](docs/developer-workflow.md) и [примеры правил](docs/rules.md).

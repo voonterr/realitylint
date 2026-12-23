@@ -30,11 +30,11 @@ RealityLint grows through **small deterministic rules** rather than trying to be
 
 ## v0.7 — Developer workflow
 
-- CLI flag verification using generated `--help` snapshots.
-- Richer SARIF rule help and end-column locations.
-- Optional changed-files mode for very large repositories.
-- Rule documentation pages with good/bad examples.
-- Baseline pruning/refresh commands.
+- [x] CLI flag verification using generated `--help` snapshots.
+- [x] Richer SARIF rule help and end-column locations.
+- [x] Optional changed-files mode for very large repositories.
+- [x] [Rule documentation](docs/rules.md) with good and bad examples.
+- [x] Baseline pruning/refresh commands.
 
 ## v1.0 criteria
 

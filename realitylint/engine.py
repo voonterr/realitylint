@@ -13,6 +13,7 @@ from .rules.env import scan_environment_drift
 from .rules.go import scan_go_drift
 from .rules.rust import scan_rust_drift
 from .scanner import scan as scan_document
+from .workflow import scan_flags
 
 DEFAULT_DOC_PATTERNS = ("README*.md", "docs/**/*.md", "CONTRIBUTING.md")
 
@@ -70,11 +71,19 @@ def _dedupe(findings: Iterable[Finding]) -> list[Finding]:
     return result
 
 
-def scan_project(root: Path, readme: str = "README.md", *, all_docs: bool = False, patterns: Iterable[str] | None = None, config_path: str | None = None) -> list[Finding]:
+def scan_project(root: Path, readme: str = "README.md", *, all_docs: bool = False, patterns: Iterable[str] | None = None, config_path: str | None = None, changed: set[str] | None = None, help_snapshots: dict[str, set[str]] | None = None) -> list[Finding]:
     root = root.expanduser().resolve(strict=False)
     config = load_config(root, config_path)
     effective_patterns = list(patterns or ()) + list(config.docs)
-    docs = discover_docs(root, readme, all_docs=all_docs, patterns=effective_patterns, exclude=config.exclude)
+    if changed is None:
+        docs = discover_docs(root, readme, all_docs=all_docs, patterns=effective_patterns, exclude=config.exclude)
+    else:
+        docs = [root / name for name in sorted(changed)
+                if name.lower().endswith(".md") and _inside(root, root / name)
+                and (root / name).is_file()
+                and not any(fnmatch.fnmatch(name, pattern) for pattern in config.exclude)]
+        if not docs:
+            return []
     if not docs:
         return scan_document(root, readme)
 
@@ -85,6 +94,8 @@ def scan_project(root: Path, readme: str = "README.md", *, all_docs: bool = Fals
         findings.extend(scan_docker_drift(root, doc))
         findings.extend(scan_go_drift(root, doc))
         findings.extend(scan_rust_drift(root, doc))
+        if help_snapshots:
+            findings.extend(scan_flags(root, doc, help_snapshots))
     findings.extend(scan_environment_drift(root, docs))
     contexts_by_doc = {}
     for doc in docs:
