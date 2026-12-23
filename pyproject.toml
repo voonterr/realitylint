@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "realitylint"
-version = "0.6.2"
+version = "0.7.0"
 description = "Detect deterministic documentation drift against repository facts — locally, without an LLM or command execution."
 readme = "README.md"
 requires-python = ">=3.10"

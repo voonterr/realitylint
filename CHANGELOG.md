@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.0
+
+- Validate CLI options with opt-in local help snapshots.
+- Include rule help, documentation links and available source columns in SARIF.
+- Scan changed Markdown files with --changed-since.
+- Document every rule with practical examples.
+- Prune stale baseline entries or refresh the baseline from the current scan.
+
 ## 0.6.2
 
 - Distinguish toolchain requirements from release history, feature dates and wrapped examples.

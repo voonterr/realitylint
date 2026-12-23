@@ -16,5 +16,12 @@ class Finding:
     evidence: str | None = None
     suggestion: str | None = None
 
+    column: int | None = None
+    end_column: int | None = None
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        result = asdict(self)
+        for field in ("column", "end_column"):
+            if result[field] is None:
+                del result[field]
+        return result

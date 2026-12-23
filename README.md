@@ -310,3 +310,4 @@ If RealityLint catches real documentation drift in your project, ⭐ starring th
 
 MIT License. Copyright © 2026 voonterr. See [LICENSE](LICENSE).
 
+See the [Developer workflow guide](docs/developer-workflow.md) and [rule examples](docs/rules.md).

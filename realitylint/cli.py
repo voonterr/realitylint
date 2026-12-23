@@ -6,6 +6,8 @@ import hashlib
 import html
 import json
 import sys
+import tempfile
+from urllib.parse import quote
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -13,6 +15,7 @@ from . import __author__, __repository__, __version__
 from .engine import scan_project
 from .models import Finding
 from .rules.catalog import RULES
+from .workflow import changed_paths, load_help
 
 SEVERITY_RANK = {"notice": 0, "warning": 1, "error": 2}
 BASELINE_NAME = ".realitylint-baseline.json"
@@ -71,12 +74,30 @@ def render_markdown(findings: list[Finding]) -> str:
     return "\n".join(lines)
 
 
+def _sarif_location(finding: Finding) -> dict:
+    region = {"startLine": max(1, finding.line)}
+    if finding.column is not None:
+        region["startColumn"] = finding.column
+        if finding.end_column is not None and finding.end_column > finding.column:
+            region["endColumn"] = finding.end_column
+    return {"physicalLocation": {
+        "artifactLocation": {"uri": quote(finding.file.replace(chr(92), "/"))},
+        "region": region,
+    }}
+
+
 def render_sarif(findings: list[Finding]) -> str:
     rules: dict[str, dict] = {}
+    level = {"error": "error", "warning": "warning", "notice": "note"}
     for f in findings:
         title, description = RULES.get(f.rule, (f.rule, f.rule))
-        rules.setdefault(f.rule, {"id": f.rule, "shortDescription": {"text": title}, "fullDescription": {"text": description}})
-    level = {"error": "error", "warning": "warning", "notice": "note"}
+        rules.setdefault(f.rule, {
+            "id": f.rule,
+            "shortDescription": {"text": title},
+            "fullDescription": {"text": description},
+            "help": {"text": description, "markdown": description},
+            "helpUri": f"{__repository__}/blob/main/docs/rules.md#{f.rule.lower()}",
+        })
     payload = {
         "$schema": "https://json.schemastore.org/sarif-2.1.0.json",
         "version": "2.1.0",
@@ -86,7 +107,7 @@ def render_sarif(findings: list[Finding]) -> str:
                 "ruleId": f.rule,
                 "level": level.get(f.severity, "note"),
                 "message": {"text": f.message},
-                "locations": [{"physicalLocation": {"artifactLocation": {"uri": f.file.replace("\\", "/")}, "region": {"startLine": max(1, f.line)}}}],
+                "locations": [_sarif_location(f)],
             } for f in findings],
         }],
     }
@@ -156,12 +177,25 @@ def _fingerprint(finding: Finding) -> str:
 
 
 def _write_baseline(path: Path, findings: list[Finding]) -> None:
+    _write_fingerprints(path, [_fingerprint(finding) for finding in findings])
+
+
+def _write_fingerprints(path: Path, fingerprints: list[str]) -> None:
     payload = {
         "version": 2,
         "generated_by": f"RealityLint {__version__}",
-        "fingerprints": sorted(_fingerprint(finding) for finding in findings),
+        "fingerprints": sorted(fingerprints),
     }
-    path.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    path = path.resolve()
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as handle:
+        temp = Path(handle.name)
+        try:
+            handle.write(json.dumps(payload, indent=2, ensure_ascii=False) + "\n")
+            handle.close()
+            temp.replace(path)
+        finally:
+            handle.close()
+            temp.unlink(missing_ok=True)
 
 
 def _apply_baseline(path: Path, findings: list[Finding]) -> list[Finding]:
@@ -252,17 +286,55 @@ def main(argv: list[str] | None = None, *, github_summary_path: Path | None = No
     parser.add_argument("--baseline", help=f"Suppress findings stored in a baseline file (default: auto-use {BASELINE_NAME} if present)")
     parser.add_argument("--no-baseline", action="store_true", help="Do not auto-use .realitylint-baseline.json")
     parser.add_argument("--write-baseline", nargs="?", const=BASELINE_NAME, metavar="PATH", help="Write current findings as a baseline and exit successfully")
+    parser.add_argument("--changed-since", metavar="REF", help="Scan changed Markdown files relative to a Git commit, including local edits")
+    parser.add_argument("--help-snapshot", action="append", default=[], metavar="COMMAND=PATH", help="Check options against saved CLI help; may be repeated")
+    baseline_actions = parser.add_mutually_exclusive_group()
+    baseline_actions.add_argument("--refresh-baseline", action="store_true", help="Replace the selected baseline with current findings")
+    baseline_actions.add_argument("--prune-baseline", action="store_true", help="Remove stale entries from the selected baseline")
     parser.add_argument("--version", action="version", version=f"RealityLint {__version__} — by {__author__}")
     args = parser.parse_args(raw)
 
-    root = Path(args.root)
+    maintenance = args.refresh_baseline or args.prune_baseline
+    if maintenance and (args.write_baseline or args.no_baseline):
+        parser.error("baseline maintenance cannot be combined with --write-baseline or --no-baseline")
+    if args.changed_since and (maintenance or args.write_baseline):
+        parser.error("writing a baseline requires a full scan")
+    if args.changed_since and (args.all_docs or args.docs or args.readme != "README.md"):
+        parser.error("--changed-since selects documents without --all-docs, --docs or --readme")
+
+    root = Path(args.root).expanduser().resolve()
     try:
-        findings = scan_project(root, args.readme, all_docs=args.all_docs, patterns=_split_patterns(args.docs), config_path=args.config)
+        changed = changed_paths(root, args.changed_since) if args.changed_since else None
+        snapshots = load_help(root, args.help_snapshot)
+        findings = scan_project(root, args.readme, all_docs=args.all_docs, patterns=_split_patterns(args.docs),
+                                config_path=args.config, changed=changed, help_snapshots=snapshots)
     except Exception as exc:
         print(f"RealityLint internal error: {exc.__class__.__name__}: {exc}", file=sys.stderr)
         return 2
 
     resolved_root = root.expanduser().resolve(strict=False)
+    if maintenance:
+        path = resolved_root / (args.baseline or BASELINE_NAME)
+        try:
+            if any(f.rule == "RL000" for f in findings):
+                raise ValueError("could not scan the requested documentation")
+            if args.prune_baseline:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                stored = data.get("fingerprints") if isinstance(data, dict) else None
+                if not isinstance(stored, list) or not all(isinstance(item, str) for item in stored):
+                    raise ValueError("invalid baseline fingerprints")
+                current = Counter(_fingerprint(finding) for finding in findings)
+                kept = Counter(stored) & current
+                _write_fingerprints(path, list(kept.elements()))
+                print(f"Pruned {len(stored) - sum(kept.values())} stale baseline entries.")
+            else:
+                _write_baseline(path, findings)
+                print(f"Refreshed baseline with {len(findings)} finding(s).")
+        except (OSError, ValueError) as exc:
+            print(f"RealityLint: could not update baseline: {exc}", file=sys.stderr)
+            return 2
+        return 0
+
     if args.write_baseline:
         baseline_path = Path(args.write_baseline)
         if not baseline_path.is_absolute():
