@@ -26,5 +26,12 @@ RULES: dict[str, tuple[str, str]] = {
     "RL022": ("Rust version claim matches MSRV", "Human-readable Rust version claims should stay aligned with Cargo package.rust-version."),
     "RL023": ("Snippet context is valid", "A realitylint-context directive must specify safe repository paths and known rules for the next shell fence."),
     "RL024": ("CLI flag exists in saved help", "Explicit options should match a saved CLI help snapshot."),
+    "RL025": ("Java build file exists", "Explicit Maven and Gradle build inputs should resolve inside the checkout."),
+    "RL026": ("Composer manifest or script exists", "Composer manifest and script examples should match local package metadata."),
+    "RL027": (".NET project or solution exists", "Literal project and solution paths should resolve inside the checkout."),
+    "RL028": ("Bundler Gemfile exists", "Explicit Gemfile selections should reference repository files."),
+    "RL029": ("Dockerfile is available", "Explicit Docker build files should exist and start with a build instruction."),
+    "RL030": ("GitHub Actions workflow exists", "Explicit local workflow filenames should resolve to workflow YAML with jobs."),
+    "RL031": ("Kubernetes manifest exists", "Literal kubectl file inputs should resolve to local Kubernetes resources."),
 }
 

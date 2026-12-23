@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.8.0
+
+- Add local checks for Maven, Gradle, Composer, .NET and Bundler commands.
+- Verify documented Dockerfile, GitHub Actions workflow and Kubernetes manifest references.
+
 ## 0.7.0
 
 - Validate CLI options with opt-in local help snapshots.
