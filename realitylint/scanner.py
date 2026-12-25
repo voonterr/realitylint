@@ -14,6 +14,7 @@ except ModuleNotFoundError:  # pragma: no cover - exercised on Python 3.10
 
 from .context import SnippetContext, snippet_contexts
 from .models import Finding
+from .rules.ecosystems import COMMAND_PATTERN, verify_command
 from .rules.common import ABSOLUTE_DIR, CONSOLE_PROMPT, tutorial_files
 
 MAX_README_BYTES = 5 * 1024 * 1024
@@ -341,7 +342,7 @@ def _commands_with_bases(root: Path, prose: str, fence_commands: list[tuple[str,
         lowered = snippet.lower()
         if "path/to/" in lowered or re.fullmatch(r"make\s+(?:target|<[^>]+>)", lowered):
             continue
-        if re.search(r"\b(?:npm|pnpm|yarn|bun|pip|python|python3|py|make|cp|copy|copy-item)\b", snippet, re.I):
+        if re.match(COMMAND_PATTERN, snippet) or re.search(r"\b(?:npm|pnpm|yarn|bun|pip|python|python3|py|make|cp|copy|copy-item)\b", snippet, re.I):
             line = _line_for(prose, match.start())
             commands.append(Command(snippet, line, list_bases.get(line, root)))
     return commands
@@ -663,6 +664,8 @@ def scan(root: Path, readme: str = "README.md") -> list[Finding]:
         if has_python:
             example_lines.add(number)
     for command in commands:
+        for rule, message in verify_command(root, command.base, command.text):
+            add(Finding(rule, "warning", message, readme_display, command.line))
         base_display = _display_path(root, command.base)
 
         # RL001: package scripts must exist in the package.json for the command's working directory.

@@ -226,3 +226,70 @@ Explicit options should match a saved CLI help snapshot.
 
 - **Finding example.** tool serve --verbsoe while saved help lists --verbose.
 - **Passing example.** Use tool serve --verbose and keep its help snapshot current.
+
+## RL025
+
+**Java build file exists**
+
+Explicit Maven and Gradle build inputs should resolve inside the checkout.
+
+- **Finding example.** mvn -f server/pom.xml test with no server/pom.xml.
+- **Passing example.** Reference the existing module POM. For Gradle, point -p to a directory with a build or settings file.
+
+## RL026
+
+**Composer manifest or script exists**
+
+Composer manifest and script examples should match local package metadata.
+
+- **Finding example.** composer run-script lint when composer.json has no lint script.
+- **Passing example.** Define lint in scripts and document the matching command.
+
+## RL027
+
+**.NET project or solution exists**
+
+Literal project and solution paths should resolve inside the checkout.
+
+- **Finding example.** dotnet build App.sln when the solution is missing.
+- **Passing example.** Use the actual relative location of the solution.
+
+## RL028
+
+**Bundler Gemfile exists**
+
+Explicit Gemfile selections should reference repository files.
+
+- **Finding example.** bundle check --gemfile Gemfile.test when Gemfile.test is absent.
+- **Passing example.** Select an existing Gemfile with --gemfile or BUNDLE_GEMFILE.
+
+## RL029
+
+**Dockerfile is available**
+
+Explicit Docker build files should exist and start with a build instruction.
+
+- **Finding example.** docker build -f Dockerfile.dev . when the Dockerfile is absent or starts with RUN.
+- **Passing example.** Use an existing Dockerfile that starts with FROM or a global ARG.
+
+## RL030
+
+**GitHub Actions workflow exists**
+
+Explicit local workflow filenames should resolve to workflow YAML with jobs.
+
+- **Finding example.** gh workflow run test.yml when .github/workflows/test.yml is absent.
+- **Passing example.** Use the filename of a workflow in this checkout that defines jobs.
+
+## RL031
+
+**Kubernetes manifest exists**
+
+Literal kubectl file inputs should resolve to local Kubernetes resources.
+
+- **Finding example.** kubectl apply -f service.yaml when the file is absent or lacks kind.
+- **Passing example.** Use a local manifest with apiVersion and kind for each resource.
+
+### Scope of the v0.8 rules
+
+These warnings cover literal local build inputs and Dockerfile, workflow and Kubernetes manifest structure. Gradle scripts and Gemfiles are checked for presence. Kubernetes directory inputs are checked for existence. Remote references, paths outside the checkout and dynamic shell expressions are skipped. The scanner reads local files and uses no build tool, runner or cluster.

@@ -36,6 +36,16 @@ RealityLint grows through **small deterministic rules** rather than trying to be
 - [x] [Rule documentation](docs/rules.md) with good and bad examples.
 - [x] Baseline pruning/refresh commands.
 
+## v0.8 — Supported ecosystems
+
+- [x] Maven and Gradle build inputs.
+- [x] Composer manifests and scripts.
+- [x] .NET projects and solutions.
+- [x] Bundler Gemfiles.
+- [x] Dockerfiles.
+- [x] GitHub Actions workflows referenced in documentation.
+- [x] Kubernetes manifests referenced in documentation.
+
 ## v1.0 criteria
 
 - Stable rule IDs and config schema.
